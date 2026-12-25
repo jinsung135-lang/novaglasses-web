@@ -1,5 +1,5 @@
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { keys: {}, memory: [], recognition: null, media: null, activeAudio: null, currentView: null, toastTimer: null };
+const state = { keys: {}, memory: [], recognition: null, media: null, activeAudio: null, currentView: null, toastTimer: null, translationTurns: [] };
 const LANGUAGES = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', es: '스페인어', fr: '프랑스어' };
 const SYSTEM = `너는 NOVA GLASS의 한국어 음성 비서다. 답부터 짧고 자연스럽게 말하고, 자세한 설명을 요청받으면 필요한 만큼 답한다. 사용자와 직전 대화의 대상·조건·최신 정정을 이어받는다. 제공된 사실과 불확실한 가정을 구분하고 모르는 내용은 만들지 않는다. 음성 답변에 URL, 제목, 불필요한 인사나 서론을 넣지 않는다. 내부 추론, 분석, reasoning 태그는 절대 출력하지 않는다.`;
 const TRANSLATION_SYSTEM = `You are a concise live interpreter. Translate only into the requested target language. Preserve meaning, names, numbers, negation, uncertainty, speaker/listener roles, politeness, and emotional tone. Never answer the speaker, add explanation, labels, preamble, or reasoning. Output only the natural spoken translation.`;
@@ -27,12 +27,12 @@ function stopCapture() {
   if (state.media) { state.media.getTracks().forEach(track => track.stop()); state.media = null; }
 }
 
-async function gemini(parts, system = SYSTEM) {
+async function gemini(parts, system = SYSTEM, maxOutputTokens = 900) {
   const key = state.keys.gemini?.trim();
   if (!key) throw new Error('설정에서 Gemini API Key를 먼저 입력해 주세요.');
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.25, maxOutputTokens: 900 } })
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.25, maxOutputTokens } })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error?.message || `Gemini 요청 실패 (${response.status})`);
@@ -40,16 +40,32 @@ async function gemini(parts, system = SYSTEM) {
 }
 async function groqTranslate(text, source, target) {
   const key = state.keys.groq?.trim();
-  if (!key) return gemini([{ text: translationPrompt(text, source, target) }], `${TRANSLATION_SYSTEM} ${target === 'ko' ? 'Use contemporary conversational Korean. Rebuild sentence order and phrasing from intent and speaker relationship; avoid literal wording, redundant subjects, pronouns, and noun-heavy translationese. Keep a consistent casual or polite register within each turn. Correct likely homophone or ASR errors only when pronunciation, grammar, current topic, and prior utterances support the same correction; never invent unclear names, numbers, or endings.' : 'Use natural conversational phrasing in the target language while keeping the speaker’s register consistent.'}`);
+  const prompt = translationPrompt(text, source, target);
+  const system = `${TRANSLATION_SYSTEM} ${target === 'ko' ? 'Use contemporary spoken Korean: paraphrase by intent and speaker relationship, avoid source word order, redundant subjects, pronouns, and noun-heavy calques. Keep casual or polite speech consistent. Correct homophones or ASR errors only when pronunciation, grammar, topic, and supplied context agree; never guess unclear names or numbers.' : 'Use natural spoken phrasing and keep the speaker’s register consistent.'}`;
+  if (!key) {
+    const translated = await gemini([{ text: prompt }], system, 256);
+    rememberTranslation(text, translated, source, target);
+    return translated;
+  }
   const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'openai/gpt-oss-20b', messages: [{ role: 'system', content: `${TRANSLATION_SYSTEM} For Korean, paraphrase into natural contemporary spoken Korean instead of copying source word order; remove needless subjects, pronouns, repeated address, and noun-heavy calques. Keep one register consistent with the speaker relationship. Resolve homophones and ASR errors only when pronunciation, grammar, topic, and previous utterances agree. Never guess unclear names, numbers, or endings.` }, { role: 'user', content: translationPrompt(text, source, target) }], temperature: 0.2, max_tokens: 400, reasoning_effort: 'low' })
+    body: JSON.stringify({ model: 'openai/gpt-oss-20b', messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], temperature: 0.2, max_tokens: 256, reasoning_effort: 'low' })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error?.message || `Groq 요청 실패 (${response.status})`);
-  return (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const translated = (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*(?:analysis|reasoning|thought)\s*:\s*/gim, '').trim();
+  rememberTranslation(text, translated, source, target);
+  return translated;
 }
-function translationPrompt(text, source, target) { return `통역 방향: ${LANGUAGES[source] || source}에서 ${LANGUAGES[target] || target}로. 상대의 말을 그대로 전달하고 질문에 답하지 마세요. 말의 뜻과 화자 관계를 먼저 파악해 도착어에서 실제로 말할 법한 구어체로 재구성하세요. 한국어는 원문 어순과 표현을 복사하지 말고 불필요한 주어·대명사·반복·명사형 번역투를 덜어내세요. 공손한 말은 존댓말, 가까운 사이의 말은 반말로 일관되게 옮기세요. 비슷한 소리는 발음·문법·현재 화제·앞선 발화가 함께 뒷받침할 때만 교정하세요. 이름, 숫자, 부정, 질문과 답, 불확실성, 감정의 강도를 보존하고 불명확한 부분을 지어내지 마세요. 원문·해설·화자 이름표·서론·추론은 출력하지 말고 번역만 출력하세요.\n\n${text}`; }
+function translationPrompt(text, source, target) {
+  const context = state.translationTurns.slice(-3).map(turn => `${LANGUAGES[turn.source]}: ${turn.original}\n${LANGUAGES[turn.target]}: ${turn.translated}`).join('\n');
+  return `방향 ${LANGUAGES[source]}→${LANGUAGES[target]}. 질문에 답하지 말고 통역만 출력. 뜻과 화자 관계에 맞게 자연스럽게 의역하고 말투를 일관되게 유지. 한국어는 직역·불필요한 주어와 반복·명사형 번역투를 피함. 동음어/ASR 교정은 발음·문법·화제·제공 문맥이 뒷받침할 때만. 이름·수치·부정·불확실성 보존, 불명확한 내용은 만들지 않음. 해설·이름표·추론 출력 금지.${context ? `\n앞선 대화(참고):\n${context}` : ''}\n현재 발화:\n${text}`;
+}
+function rememberTranslation(original, translated, source, target) {
+  if (!translated) return;
+  state.translationTurns.push({ original, translated, source, target });
+  state.translationTurns = state.translationTurns.slice(-4);
+}
 
 function memoryCommand(text) {
   const clean = text.trim().replace(/^노바야\s*/, '').replace(/[.!?。！？]+$/, '').trim();
