@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080a0d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="NOVA GLASS">
+  <meta name="description" content="NOVA GLASS AI · 나만의 다국어 AI 도우미">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <title>NOVA GLASS AI</title>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="#home" aria-label="NOVA GLASS 홈"><span class="brand-mark">N</span><span>NOVA <b>GLASS</b><small>AI COMPANION</small></span></a>
+      <div class="header-actions"><button class="icon-button" id="tipsOpen" aria-label="사용 팁">?</button><button class="icon-button" id="settingsOpen" aria-label="설정">⚙</button></div>
+    </header>
+    <section class="welcome"><div class="eyebrow"><i></i> YOUR PERSONAL AI</div><h1>무엇이든 물어보세요<span>.</span></h1><p>보고, 듣고, 이해하는 당신만의 AI 동반자</p><div class="date-line" id="dateLine"></div></section>
+    <section class="feature-grid" aria-label="주요 기능">
+      <button class="feature-card accent-card" data-view="translate"><span class="card-icon">⇄</span><span class="card-label">01 / LANGUAGE</span><strong>실시간 통역</strong><small>듣고 말하며 자연스럽게 소통</small><span class="card-arrow">↗</span></button>
+      <button class="feature-card" data-view="photo"><span class="card-icon">⌗</span><span class="card-label">02 / VISION</span><strong>사진 찍어 물어보기</strong><small>메뉴판부터 주변의 궁금증까지</small><span class="card-arrow">↗</span></button>
+      <button class="feature-card" data-view="captions"><span class="card-icon">▤</span><span class="card-label">03 / CAPTIONS</span><strong>라이브 자막</strong><small>외국어 대화를 바로 번역해 보기</small><span class="card-arrow">↗</span></button>
+      <button class="feature-card" data-view="assistant"><span class="card-icon">◉</span><span class="card-label">04 / VOICE AI</span><strong>음성 AI 비서</strong><small>말로 묻고 음성으로 답변 듣기</small><span class="card-arrow">↗</span></button>
+    </section>
+    <section class="memory-strip"><span class="memory-icon">✳</span><div><strong>나의 기억</strong><small id="memoryPreview">기억해 둘 내용을 AI에게 말해보세요.</small></div><button id="memoryManage" class="text-button">관리 ↗</button></section>
+    <footer><span>NOVA GLASS AI</span><span>MADE FOR YOUR EVERYDAY <i>✳</i></span></footer>
+  </main>
+
+  <dialog id="featureDialog" class="dialog feature-dialog"><form method="dialog"><button class="close-button" aria-label="닫기">×</button></form><div class="dialog-content"><div class="eyebrow" id="featureEyebrow"></div><h2 id="featureTitle"></h2><p id="featureDescription" class="dialog-subtitle"></p><div id="featureBody"></div></div></dialog>
+  <dialog id="settingsDialog" class="dialog"><form method="dialog"><button class="close-button" aria-label="닫기">×</button></form><div class="dialog-content"><div class="eyebrow">PREFERENCES / 01</div><h2>설정</h2><p class="dialog-subtitle">API 키는 이 기기의 브라우저에만 저장됩니다.</p><label class="field-label" for="geminiKey">Gemini API Key</label><input id="geminiKey" type="password" autocomplete="off" placeholder="AIza…"><label class="field-label" for="groqKey">Groq API Key <span>선택</span></label><input id="groqKey" type="password" autocomplete="off" placeholder="gsk_…"><label class="field-label" for="ttsKey">Google Cloud TTS API Key <span>선택</span></label><input id="ttsKey" type="password" autocomplete="off" placeholder="TTS를 사용할 때 입력"><button class="primary-button" id="saveSettings">저장하기 <span>↗</span></button><p class="privacy-note">키는 localStorage에 저장되어 브라우저 요청에 사용됩니다. 공유 기기에서는 저장하지 마세요.</p></div></dialog>
+  <dialog id="tipsDialog" class="dialog"><form method="dialog"><button class="close-button" aria-label="닫기">×</button></form><div class="dialog-content"><div class="eyebrow">QUICK GUIDE / 11 TIPS</div><h2>사용 팁</h2><ol class="tips-list"><li><b>API 키 먼저 등록</b><span>설정에서 Gemini 키를 입력하면 AI 기능을 쓸 수 있어요.</span></li><li><b>통역 언어 선택</b><span>한국어와 중국어·일본어·영어를 양방향 통역해요.</span></li><li><b>마이크 권한 허용</b><span>첫 사용 때 Safari의 마이크 접근을 허용해 주세요.</span></li><li><b>말하기 버튼 탭</b><span>버튼을 누른 뒤 말하면 인식된 문장을 번역해요.</span></li><li><b>통역 듣기</b><span>번역 결과의 재생 버튼으로 음성을 들을 수 있어요.</span></li><li><b>사진 촬영 또는 선택</b><span>메뉴와 표지판을 찍거나 앨범에서 골라 물어보세요.</span></li><li><b>라이브 자막 시작</b><span>상대 언어를 고르면 듣는 말이 번역 자막으로 보여요.</span></li><li><b>비서에게 질문</b><span>음성 질문에 답하고 지원되는 음성으로 읽어줘요.</span></li><li><b>“기억해”라고 말하기</b><span>뒤에 말한 내용을 이 기기의 메모리에 저장해요.</span></li><li><b>“삭제해”라고 말하기</b><span>저장한 기억을 모두 지워요. “그만”은 음성을 멈춰요.</span></li><li><b>홈 화면에 추가</b><span>Safari 공유 메뉴에서 홈 화면에 추가를 선택하세요.</span></li></ol></div></dialog>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>
