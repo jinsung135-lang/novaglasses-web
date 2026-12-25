@@ -306,9 +306,7 @@ async function startGroqRecording(config, generation) {
     const stillCurrent = generation === state.captureGeneration;
     try {
       const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/mp4' });
-      const silentAutoChunk = config.autoChunkMs && recorder.__novaAudioMeter && !recorder.__novaSpeechDetected;
-      if (silentAutoChunk && config.debugStatus) config.debugStatus.textContent = '무음 건너뜀';
-      if (recorder.__novaProcessOnStop && stillCurrent && blob.size > 0 && !silentAutoChunk) {
+      if (recorder.__novaProcessOnStop && stillCurrent && blob.size > 0) {
         if (config.button) config.button.textContent = '변환 중...';
         if (config.status) config.status.textContent = config.autoChunkMs ? '자막을 번역하고 있어요...' : '음성을 텍스트로 바꾸고 있어요...';
         if (config.autoChunkMs && config.debugStatus) config.debugStatus.textContent = '인식 중...';
@@ -316,11 +314,11 @@ async function startGroqRecording(config, generation) {
         if (text && generation === state.captureGeneration) {
           const delivery = config.onText?.(text);
           if (config.autoChunkMs && delivery && typeof delivery.then === 'function') await delivery;
-        } else if (stillCurrent && config.autoChunkMs && config.debugStatus) config.debugStatus.textContent = '인식 결과 없음';
+        } else if (stillCurrent && config.autoChunkMs && config.debugStatus) config.debugStatus.textContent = '무음 건너뜀';
         else if (stillCurrent) toast('음성에서 인식된 문장이 없어요. 다시 말씀해 주세요.');
       } else if (recorder.__novaProcessOnStop && stillCurrent) {
-        if (config.autoChunkMs && !silentAutoChunk && config.debugStatus) config.debugStatus.textContent = '녹음된 데이터 없음';
-        else if (!config.autoChunkMs && !silentAutoChunk) toast('녹음된 음성이 없어요. 마이크 권한과 입력 장치를 확인해 주세요.');
+        if (config.autoChunkMs && config.debugStatus) config.debugStatus.textContent = '무음 건너뜀';
+        else toast('녹음된 음성이 없어요. 마이크 권한과 입력 장치를 확인해 주세요.');
       }
     } catch (error) {
       if (stillCurrent) toast(error.message);
@@ -370,7 +368,6 @@ function finishRecordedCapture(process = true, restart = false) {
 }
 function isWhisperCaptionNoise(text) {
   const compact = text.toLocaleLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '');
-  if (compact.length <= 1) return true;
   return new Set(['thankyou', 'thanksforwatching', 'pleasesubscribe', 'subscribe', 'mbc뉴스', '시청해주셔서감사합니다', '구독과좋아요']).has(compact);
 }
 async function transcribeWithGroq(blob, language) {
