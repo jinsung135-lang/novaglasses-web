@@ -125,6 +125,8 @@ function resizeImage(file) {
 
 function init() {
   loadLocal(); const now = new Date(); $('#dateLine').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase();
+  const feedback = $('#feedbackLink');
+  feedback.href = `mailto:james.kim1159@gmail.com?subject=${encodeURIComponent('[Nova Glasses AI] Bug Report / Feedback')}&body=${encodeURIComponent(`기기: ${navigator.platform || '브라우저'}\n브라우저: ${navigator.userAgent}\n앱 버전: Web PWA\n\n내용:`)}`;
   document.querySelectorAll('.feature-card').forEach(card => card.addEventListener('click', () => makePanel(card.dataset.view)));
   $('#settingsOpen').onclick = () => { initAudio(); openDialog($('#settingsDialog')); };
   $('#tipsOpen').onclick = () => openDialog($('#tipsDialog'));
