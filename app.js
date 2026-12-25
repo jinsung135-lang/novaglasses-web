@@ -1,5 +1,5 @@
 const $ = (selector, root = document) => root.querySelector(selector);
-const state = { keys: {}, memory: [], recognition: null, media: null, activeAudio: null, currentView: null, toastTimer: null, translationTurns: [] };
+const state = { keys: {}, memory: [], recognition: null, media: null, activeAudio: null, currentView: null, toastTimer: null, translationTurns: [], captionAcceptedNormalized: '' };
 const LANGUAGES = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', es: '스페인어', fr: '프랑스어' };
 const SYSTEM = `너는 NOVA GLASS의 한국어 음성 비서다. 답부터 짧고 자연스럽게 말하고, 자세한 설명을 요청받으면 필요한 만큼 답한다. 사용자와 직전 대화의 대상·조건·최신 정정을 이어받는다. 제공된 사실과 불확실한 가정을 구분하고 모르는 내용은 만들지 않는다. 음성 답변에 URL, 제목, 불필요한 인사나 서론을 넣지 않는다. 내부 추론, 분석, reasoning 태그는 절대 출력하지 않는다.`;
 const TRANSLATION_SYSTEM = `You are a concise live interpreter. Translate only into the requested target language. Preserve meaning, names, numbers, negation, uncertainty, speaker/listener roles, politeness, and emotional tone. Never answer the speaker, add explanation, labels, preamble, or reasoning. Output only the natural spoken translation.`;
@@ -65,6 +65,36 @@ function rememberTranslation(original, translated, source, target) {
   if (!translated) return;
   state.translationTurns.push({ original, translated, source, target });
   state.translationTurns = state.translationTurns.slice(-4);
+}
+function normalizeCaptionSource(text) { return text.toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, ''); }
+function takeUnpublishedCaptionTail(text) {
+  const incoming = normalizeCaptionSource(text);
+  const committed = state.captionAcceptedNormalized;
+  if (!incoming || incoming === committed || (committed && committed.startsWith(incoming))) return '';
+  let tail = text;
+  if (committed && incoming.startsWith(committed)) {
+    let consumed = 0, offset = 0;
+    while (offset < text.length && consumed < committed.length) {
+      if (/[\p{L}\p{N}]/u.test(text[offset])) consumed++;
+      offset++;
+    }
+    tail = text.slice(offset).trimStart();
+  } else if (committed) {
+    let overlap = Math.min(committed.length, incoming.length);
+    while (overlap > 0 && !committed.endsWith(incoming.slice(0, overlap))) overlap--;
+    if (overlap >= 8) {
+      let consumed = 0, offset = 0;
+      while (offset < text.length && consumed < overlap) {
+        if (/[\p{L}\p{N}]/u.test(text[offset])) consumed++;
+        offset++;
+      }
+      tail = text.slice(offset).trimStart();
+    }
+  }
+  const normalizedTail = normalizeCaptionSource(tail);
+  if (!normalizedTail) return '';
+  state.captionAcceptedNormalized += normalizedTail;
+  return tail;
 }
 
 function memoryCommand(text) {
@@ -140,8 +170,24 @@ function makePanel(kind) {
   } else if (kind === 'captions') {
     eyebrow.textContent = '03 / LIVE CAPTIONS'; title.textContent = '라이브 자막'; desc.textContent = '마이크로 외국어를 듣고 한국어 번역 자막을 표시해요.';
     body.innerHTML = `<div class="control-row">${select('captionLanguage', 'en')}<span id="captionStatus" class="result-label"><i class="status-dot"></i> 대기 중</span></div><div class="control-row"><button class="mic-button" id="captionStart">◉ 자막 시작</button><button class="secondary-button" id="captionStop">■ 그만</button></div><div class="result-label">LIVE TRANSLATION</div><div class="result-box" id="captionResult">시작 버튼을 누르면 자막이 여기에 표시돼요.</div><p class="privacy-note">Safari 음성 인식 지원 여부와 네트워크 상태에 따라 자막이 제공됩니다. 마이크 입력은 브라우저 음성 인식 서비스로 전달될 수 있어요.</p>`;
-    $('#captionStart', body).onclick = async () => { try { const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); stream.getTracks().forEach(track => track.stop()); startRecognition({ language: $('#captionLanguage').value, continuous: true, onText: async value => { const out = $('#captionResult'); out.textContent = `“${value}”\n\n번역 중…`; try { out.textContent = `“${value}”\n\n${await groqTranslate(value, $('#captionLanguage').value, 'ko')}`; } catch (error) { toast(error.message); } }, button: $('#captionStart', body), status: $('#captionStatus') }); } catch { toast('마이크 권한을 허용해 주세요.'); } };
-    $('#captionStop', body).onclick = () => { stopCapture(); $('#captionStatus').innerHTML = '<i class="status-dot"></i> 대기 중'; $('#captionStart').classList.remove('recording'); };
+    $('#captionStart', body).onclick = async () => {
+      state.captionAcceptedNormalized = '';
+      $('#captionResult', body).textContent = '';
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach(track => track.stop());
+        startRecognition({ language: $('#captionLanguage').value, continuous: true, onText: async value => {
+          const source = takeUnpublishedCaptionTail(value);
+          if (!source) return;
+          const out = $('#captionResult', body);
+          try {
+            const translated = await groqTranslate(source, $('#captionLanguage').value, 'ko');
+            if (translated) out.textContent += `${out.textContent ? '\n\n' : ''}“${source}”\n${translated}`;
+          } catch (error) { toast(error.message); }
+        }, button: $('#captionStart', body), status: $('#captionStatus', body) });
+      } catch { toast('마이크 권한을 허용해 주세요.'); }
+    };
+    $('#captionStop', body).onclick = () => { stopCapture(); state.captionAcceptedNormalized = ''; $('#captionStatus', body).innerHTML = '<i class="status-dot"></i> 대기 중'; $('#captionStart', body).classList.remove('recording'); };
   } else {
     eyebrow.textContent = '04 / VOICE AI'; title.textContent = '음성 AI 비서'; desc.textContent = '말로 질문하면 답변하고 음성으로 읽어줘요.';
     body.innerHTML = `<div class="control-row"><button class="mic-button" id="assistantMic">◉ 질문하기</button><button class="secondary-button" id="assistantStop">■ 그만</button></div><label class="field-label" for="assistantInput">또는 직접 입력</label><textarea id="assistantInput" placeholder="무엇이든 물어보세요…"></textarea><button class="primary-button" id="assistantAsk">답변 듣기 <span>↗</span></button><div class="result-box" id="assistantResult"></div><p class="privacy-note">“기억해 …”로 메모를 저장하고, “기억을 삭제해”라고 하면 저장한 메모를 지워요.</p>`;
