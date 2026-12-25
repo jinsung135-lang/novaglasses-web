@@ -160,15 +160,15 @@ function makePanel(kind) {
   const select = (id, selected = 'en', options = Object.keys(LANGUAGES)) => `<select id="${id}" aria-label="언어 선택">${options.map(code => `<option value="${code}" ${code === selected ? 'selected' : ''}>${escapeHtml(LANGUAGES[code])}</option>`).join('')}</select>`;
   if (kind === 'translate') {
     eyebrow.textContent = '01 / LANGUAGE'; title.textContent = '실시간 통역'; desc.textContent = '말하거나 문장을 입력해 양방향으로 통역해 보세요.';
-    body.innerHTML = `<div class="control-row">${select('sourceLanguage', 'en')}<button class="secondary-button" id="swapLanguages" aria-label="언어 바꾸기">⇄</button>${select('targetLanguage', 'ko')}</div><div class="control-row"><button class="mic-button" id="translateMic">◉ 말하기</button><button class="secondary-button" id="translateStop">■ 그만</button></div><label class="field-label" for="translateInput">입력 문장</label><textarea id="translateInput" placeholder="통역할 문장을 입력하세요…"></textarea><button class="primary-button" id="translateSend">통역하기 <span>↗</span></button><div class="result-label">TRANSLATION</div><div class="result-box" id="translateResult"></div><div class="control-row"><button class="secondary-button" id="translateSpeak">▶ 번역 듣기</button></div>`;
+    body.innerHTML = `<div class="control-row">${select('sourceLanguage', 'en')}<button class="secondary-button" id="swapLanguages" aria-label="언어 바꾸기">⇄</button>${select('targetLanguage', 'ko')}</div><div class="control-row"><button class="mic-button" id="translateMic">◉ 말하기</button><button class="secondary-button" id="translateStop">■ 그만</button></div><div class="result-label" id="translateMicStatus">대기 중</div><label class="field-label" for="translateInput">입력 문장</label><textarea id="translateInput" placeholder="통역할 문장을 입력하세요…"></textarea><button class="primary-button" id="translateSend">통역하기 <span>↗</span></button><div class="result-label">TRANSLATION</div><div class="result-box" id="translateResult"></div><div class="control-row"><button class="secondary-button" id="translateSpeak">▶ 번역 듣기</button></div>`;
     $('#swapLanguages', body).onclick = () => { const a = $('#sourceLanguage'), b = $('#targetLanguage'); [a.value, b.value] = [b.value, a.value]; };
-    $('#translateSend', body).onclick = async () => { const text = $('#translateInput').value.trim(); if (!text) return toast('통역할 문장을 입력하거나 말해 주세요.'); const out = $('#translateResult'); out.textContent = '통역 중…'; try { const translated = await groqTranslate(text, $('#sourceLanguage').value, $('#targetLanguage').value); out.textContent = translated; } catch (error) { out.textContent = ''; toast(error.message); } };
+    $('#translateSend', body).onclick = async () => { if (state.recorder && state.captureButton === $('#translateMic', body)) { finishRecordedCapture(true, false); return; } const text = $('#translateInput').value.trim(); if (!text) return toast('통역할 문장을 입력하거나 말해 주세요.'); const out = $('#translateResult'); out.textContent = '통역 중…'; try { const translated = await groqTranslate(text, $('#sourceLanguage').value, $('#targetLanguage').value); out.textContent = translated; } catch (error) { out.textContent = ''; toast(error.message); } };
     $('#translateSpeak', body).onclick = () => speak($('#translateResult').textContent, $('#targetLanguage').value);
-    $('#translateStop', body).onclick = () => { stopSpeech(); stopCapture(); toast('음성과 듣기를 멈췄어요.'); };
-    $('#translateMic', body).onclick = () => startRecognition({ language: $('#sourceLanguage').value, onText: value => { $('#translateInput').value = value; $('#translateSend').click(); }, button: $('#translateMic', body), continuous: false });
+    $('#translateStop', body).onclick = () => { if (state.recorder && state.captureButton === $('#translateMic', body)) { finishRecordedCapture(true, false); return; } stopSpeech(); stopCapture(); toast('음성과 듣기를 멈췄어요.'); };
+    $('#translateMic', body).onclick = () => startRecognition({ language: $('#sourceLanguage').value, onText: value => { $('#translateInput').value = value; $('#translateSend').click(); }, button: $('#translateMic', body), status: $('#translateMicStatus', body), continuous: false });
   } else if (kind === 'photo') {
     eyebrow.textContent = '02 / VISION'; title.textContent = '사진 찍어 물어보기'; desc.textContent = '메뉴판, 표지판, 주변 물건을 찍거나 앨범에서 골라보세요.';
-    body.innerHTML = `<div class="control-row"><button class="secondary-button" id="cameraChoose">◎ 카메라 촬영</button><button class="secondary-button" id="albumChoose">▧ 앨범 선택</button></div><input id="cameraFile" class="file-input" type="file" accept="image/*" capture="environment"><input id="albumFile" class="file-input" type="file" accept="image/*"><img id="photoPreview" class="photo-preview" alt="선택한 사진"><div class="result-box" id="photoResult"></div><label class="field-label" for="photoQuestion">사진에 이어서 질문하기</label><textarea id="photoQuestion" placeholder="예: 이 메뉴에서 맵지 않은 음식은 뭐야?"></textarea><div class="control-row"><button class="mic-button" id="photoMic">◉ 음성 질문</button><button class="primary-button" id="photoAsk">질문 보내기 <span>↗</span></button></div>`;
+    body.innerHTML = `<div class="control-row"><button class="secondary-button" id="cameraChoose">◎ 카메라 촬영</button><button class="secondary-button" id="albumChoose">▧ 앨범 선택</button></div><input id="cameraFile" class="file-input" type="file" accept="image/*" capture="environment"><input id="albumFile" class="file-input" type="file" accept="image/*"><img id="photoPreview" class="photo-preview" alt="선택한 사진"><div class="result-box" id="photoResult"></div><label class="field-label" for="photoQuestion">사진에 이어서 질문하기</label><textarea id="photoQuestion" placeholder="예: 이 메뉴에서 맵지 않은 음식은 뭐야?"></textarea><div class="control-row"><button class="mic-button" id="photoMic">◉ 음성 질문</button><button class="secondary-button" id="photoStop">■ 그만</button><button class="primary-button" id="photoAsk">질문 보내기 <span>↗</span></button></div><div class="result-label" id="photoMicStatus">대기 중</div>`;
     let imageData = null, photoHistory = [], photoRevision = 0, photoQueue = Promise.resolve();
     const defaultQuestion = '이 사진의 핵심 내용을 한국어로 알기 쉽게 설명해 주세요. 외국어 메뉴판·안내문·표지판이 보이면 핵심 번역과 추천/주의사항을 정리해 주세요.';
     const renderPhotoHistory = () => { $('#photoResult', body).textContent = photoHistory.map(turn => `질문: ${turn.question}\n${turn.answer}`).join('\n\n'); };
@@ -201,18 +201,16 @@ function makePanel(kind) {
     };
     $('#cameraChoose', body).onclick = () => $('#cameraFile').click(); $('#albumChoose', body).onclick = () => $('#albumFile').click();
     $('#cameraFile', body).onchange = event => take(event.target.files[0]); $('#albumFile', body).onchange = event => take(event.target.files[0]);
-    $('#photoAsk', body).onclick = () => { const question = $('#photoQuestion', body).value.trim(); if (!question) return toast('사진에 이어서 질문할 내용을 입력해 주세요.'); $('#photoQuestion', body).value = ''; askPhoto(question); };
-    $('#photoMic', body).onclick = () => startRecognition({ language: 'ko', onText: value => { $('#photoQuestion', body).value = ''; askPhoto(value); }, button: $('#photoMic', body), continuous: false });
+    $('#photoAsk', body).onclick = () => { if (state.recorder && state.captureButton === $('#photoMic', body)) { finishRecordedCapture(true, false); return; } const question = $('#photoQuestion', body).value.trim(); if (!question) return toast('사진에 이어서 질문할 내용을 입력해 주세요.'); $('#photoQuestion', body).value = ''; askPhoto(question); };
+    $('#photoMic', body).onclick = () => startRecognition({ language: 'ko', onText: value => { $('#photoQuestion', body).value = ''; askPhoto(value); }, button: $('#photoMic', body), status: $('#photoMicStatus', body), continuous: false });
+    $('#photoStop', body).onclick = () => { if (state.recorder && state.captureButton === $('#photoMic', body)) finishRecordedCapture(true, false); else stopCapture(); };
   } else if (kind === 'captions') {
     eyebrow.textContent = '03 / LIVE CAPTIONS'; title.textContent = '라이브 자막'; desc.textContent = '마이크로 외국어를 듣고 한국어 번역 자막을 표시해요.';
     body.innerHTML = `<div class="control-row">${select('captionLanguage', 'en')}<span id="captionStatus" class="result-label"><i class="status-dot"></i> 대기 중</span></div><div class="control-row"><button class="mic-button" id="captionStart">◉ 자막 시작</button><button class="secondary-button" id="captionStop">■ 그만</button></div><div class="result-label">LIVE TRANSLATION</div><div class="result-box" id="captionResult">시작 버튼을 누르면 자막이 여기에 표시돼요.</div><p class="privacy-note">Safari 음성 인식 지원 여부와 네트워크 상태에 따라 자막이 제공됩니다. 마이크 입력은 브라우저 음성 인식 서비스로 전달될 수 있어요.</p>`;
-    $('#captionStart', body).onclick = async () => {
+    $('#captionStart', body).onclick = () => {
       state.captionAcceptedNormalized = '';
       $('#captionResult', body).textContent = '';
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach(track => track.stop());
-        startRecognition({ language: $('#captionLanguage').value, continuous: true, onText: async value => {
+      startRecognition({ language: $('#captionLanguage').value, continuous: true, onText: async value => {
           const source = takeUnpublishedCaptionTail(value);
           if (!source) return;
           const out = $('#captionResult', body);
@@ -221,15 +219,15 @@ function makePanel(kind) {
             if (translated) out.textContent += `${out.textContent ? '\n\n' : ''}“${source}”\n${translated}`;
           } catch (error) { toast(error.message); }
         }, button: $('#captionStart', body), status: $('#captionStatus', body) });
-      } catch { toast('마이크 권한을 허용해 주세요.'); }
     };
-    $('#captionStop', body).onclick = () => { stopCapture(); state.captionAcceptedNormalized = ''; $('#captionStatus', body).innerHTML = '<i class="status-dot"></i> 대기 중'; $('#captionStart', body).classList.remove('recording'); };
+    $('#captionStop', body).onclick = () => { if (state.recorder && state.captureButton === $('#captionStart', body)) finishRecordedCapture(true, false); else stopCapture(); state.captionAcceptedNormalized = ''; setCaptureUi(false, { button: $('#captionStart', body), status: $('#captionStatus', body) }); };
   } else {
     eyebrow.textContent = '04 / VOICE AI'; title.textContent = '음성 AI 비서'; desc.textContent = '말로 질문하면 답변하고 음성으로 읽어줘요.';
-    body.innerHTML = `<div class="control-row"><button class="mic-button" id="assistantMic">◉ 질문하기</button><button class="secondary-button" id="assistantStop">■ 그만</button></div><label class="field-label" for="assistantInput">또는 직접 입력</label><textarea id="assistantInput" placeholder="무엇이든 물어보세요…"></textarea><button class="primary-button" id="assistantAsk">답변 듣기 <span>↗</span></button><div class="result-box" id="assistantResult"></div><p class="privacy-note">“기억해 …”로 메모를 저장하고, “기억을 삭제해”라고 하면 저장한 메모를 지워요.</p>`;
-    $('#assistantMic', body).onclick = () => startRecognition({ language: 'ko', onText: value => { $('#assistantInput').value = value; $('#assistantAsk').click(); }, button: $('#assistantMic', body), continuous: false });
-    $('#assistantStop', body).onclick = () => { stopSpeech(); stopCapture(); toast('답변 음성을 멈췄어요.'); };
+    body.innerHTML = `<div class="control-row"><button class="mic-button" id="assistantMic">◉ 질문하기</button><button class="secondary-button" id="assistantStop">■ 그만</button></div><div class="result-label" id="assistantMicStatus">대기 중</div><label class="field-label" for="assistantInput">또는 직접 입력</label><textarea id="assistantInput" placeholder="무엇이든 물어보세요…"></textarea><button class="primary-button" id="assistantAsk">답변 듣기 <span>↗</span></button><div class="result-box" id="assistantResult"></div><p class="privacy-note">“기억해 …”로 메모를 저장하고, “기억을 삭제해”라고 하면 저장한 메모를 지워요.</p>`;
+    $('#assistantMic', body).onclick = () => startRecognition({ language: 'ko', onText: value => { $('#assistantInput').value = value; $('#assistantAsk').click(); }, button: $('#assistantMic', body), status: $('#assistantMicStatus', body), continuous: false });
+    $('#assistantStop', body).onclick = () => { if (state.recorder && state.captureButton === $('#assistantMic', body)) { finishRecordedCapture(true, false); return; } stopSpeech(); stopCapture(); toast('답변 음성을 멈췄어요.'); };
     $('#assistantAsk', body).onclick = async () => {
+      if (state.recorder && state.captureButton === $('#assistantMic', body)) { finishRecordedCapture(true, false); return; }
       const input = $('#assistantInput').value.trim(); if (!input) return toast('질문을 입력하거나 말해 주세요.');
       if (/^(?:그만|멈춰|스톱|중지|stop)$/i.test(input)) { stopSpeech(); return toast('음성을 멈췄어요.'); }
       const command = memoryCommand(input);
@@ -247,14 +245,21 @@ function makePanel(kind) {
 }
 
 function setCaptureUi(active, config = state.captureConfig) {
-  config?.button?.classList.toggle('recording', active);
-  if (config?.status) config.status.innerHTML = active ? '<i class="status-dot live"></i> 듣는 중' : '<i class="status-dot"></i> 대기 중';
-}
-function isIOSBrowser() {
-  return /iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (config?.button) {
+    if (!config.button.dataset.idleCaptureLabel) config.button.dataset.idleCaptureLabel = config.button.textContent;
+    config.button.classList.toggle('recording', active);
+    config.button.textContent = active ? '● 듣고 있어요...' : config.button.dataset.idleCaptureLabel;
+    config.button.title = active ? '말씀 후 그만/전송을 누르세요' : '';
+  }
+  if (config?.status) config.status.textContent = active ? '● 듣고 있어요... (말씀 후 그만/전송을 누르세요)' : '대기 중';
 }
 function startRecognition(config = {}) {
   initAudio();
+  if (!state.keys.groq?.trim()) {
+    toast('설정에서 Groq API 키를 먼저 입력해 주세요.');
+    openDialog($('#settingsDialog'));
+    return;
+  }
   const sameButtonActive = state.captureButton === config.button && (state.recognition || state.recorder || state.captureConfig);
   if (sameButtonActive) {
     if (state.recorder) finishRecordedCapture(true, false);
@@ -266,46 +271,14 @@ function startRecognition(config = {}) {
   const generation = state.captureGeneration;
   state.captureConfig = fullConfig; state.captureButton = fullConfig.button; state.captureStatus = fullConfig.status;
   setCaptureUi(true, fullConfig);
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (isIOSBrowser() || !Recognition) {
-    startGroqRecording(fullConfig, generation).catch(error => failCapture(error, fullConfig));
-    return;
-  }
-  const recognition = new Recognition(); state.recognition = recognition;
-  let gotResult = false, fallbackStarted = false;
-  const beginFallback = () => {
-    if (fallbackStarted || gotResult || generation !== state.captureGeneration) return;
-    fallbackStarted = true; state.recognition = null; clearTimeout(state.recognitionTimer);
-    try { recognition.stop(); } catch { /* no active speech session */ }
-    startGroqRecording(fullConfig, generation).catch(error => failCapture(error, fullConfig));
-  };
-  recognition.lang = ({ ko: 'ko-KR', en: 'en-US', ja: 'ja-JP', zh: 'zh-CN', es: 'es-ES', fr: 'fr-FR' })[fullConfig.language] || 'en-US';
-  recognition.interimResults = false; recognition.continuous = fullConfig.continuous;
-  recognition.onresult = event => {
-    const text = Array.from(event.results).slice(event.resultIndex).map(result => result[0].transcript).join(' ').trim();
-    if (text) { gotResult = true; clearTimeout(state.recognitionTimer); fullConfig.onText?.(text); }
-  };
-  recognition.onerror = event => {
-    if (event.error === 'aborted') return;
-    beginFallback();
-  };
-  recognition.onend = () => {
-    if (state.recognition === recognition) state.recognition = null;
-    clearTimeout(state.recognitionTimer);
-    if (!gotResult && !fallbackStarted) beginFallback();
-    else if (!fallbackStarted && generation === state.captureGeneration && !state.recorder) {
-      state.captureConfig = null; state.captureButton = null; setCaptureUi(false, fullConfig);
-    }
-  };
-  state.recognitionTimer = setTimeout(beginFallback, 7000);
-  try { recognition.start(); } catch { beginFallback(); }
+  startGroqRecording(fullConfig, generation).catch(error => failCapture(error, fullConfig));
 }
 async function startGroqRecording(config, generation) {
   if (!state.keys.groq?.trim()) throw new Error('마이크 음성을 텍스트로 바꾸려면 설정에서 Groq API Key를 입력해 주세요.');
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('이 브라우저에서 MediaRecorder를 사용할 수 없어요. HTTPS로 열고 직접 입력해 주세요.');
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (AudioContextClass && state.audioContext?.state === 'suspended') state.audioContext.resume().catch(() => {});
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   if (generation !== state.captureGeneration) { stream.getTracks().forEach(track => track.stop()); return; }
   const mimeType = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported?.(type));
   const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -321,9 +294,14 @@ async function startGroqRecording(config, generation) {
     const stillCurrent = generation === state.captureGeneration;
     try {
       const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/mp4' });
-      if (recorder.__novaProcessOnStop && stillCurrent && blob.size > 900) {
+      if (recorder.__novaProcessOnStop && stillCurrent && blob.size > 0) {
+        if (config.button) config.button.textContent = '변환 중...';
+        if (config.status) config.status.textContent = '음성을 텍스트로 바꾸고 있어요...';
         const text = await transcribeWithGroq(blob, config.language);
         if (text && generation === state.captureGeneration) config.onText?.(text);
+        else if (stillCurrent) toast('음성에서 인식된 문장이 없어요. 다시 말씀해 주세요.');
+      } else if (recorder.__novaProcessOnStop && stillCurrent) {
+        toast('녹음된 음성이 없어요. 마이크 권한과 입력 장치를 확인해 주세요.');
       }
     } catch (error) { if (stillCurrent) toast(error.message); }
     if (recorder.__novaRestartAfterStop && generation === state.captureGeneration) {
@@ -349,10 +327,11 @@ async function startGroqRecording(config, generation) {
       const rms = Math.sqrt(sampleBuffer.reduce((sum, sample) => sum + sample * sample, 0) / sampleBuffer.length);
       if (rms > 0.025) { speechDetected = true; lastVoiceAt = now; }
     }
-    if ((speechDetected && elapsed > 1100 && now - lastVoiceAt > 1450) || elapsed > 18000) {
-      finishRecordedCapture(true, Boolean(config.continuous));
-    } else if (!speechDetected && elapsed > 12000) {
-      finishRecordedCapture(false, Boolean(config.continuous));
+    if (config.continuous && speechDetected && elapsed > 1100 && now - lastVoiceAt > 1450) {
+      finishRecordedCapture(true, true);
+    } else if (elapsed > 60000) {
+      toast('녹음이 60초에 도달해 변환을 시작해요.');
+      finishRecordedCapture(true, false);
     }
   }, 220);
 }
@@ -376,7 +355,11 @@ async function transcribeWithGroq(blob, language) {
 }
 function failCapture(error, config) {
   if (state.captureConfig === config) { stopCapture(); setCaptureUi(false, config); }
-  toast(error.message || '마이크 녹음을 시작하지 못했어요.');
+  const message = error?.name === 'NotAllowedError' || error?.name === 'SecurityError' ? '마이크 권한이 차단됐어요. Safari 사이트 설정에서 마이크를 허용해 주세요.'
+    : error?.name === 'NotFoundError' ? '사용할 수 있는 마이크를 찾지 못했어요.'
+      : error?.name === 'NotReadableError' ? '마이크를 사용할 수 없어요. 다른 앱에서 사용 중인지 확인해 주세요.'
+        : error?.message || '마이크 녹음을 시작하지 못했어요.';
+  toast(message);
 }
 function resizeImage(file) {
   return new Promise((resolve, reject) => { const url = URL.createObjectURL(file), image = new Image(); image.onload = () => { const scale = Math.min(1, 1600 / Math.max(image.width, image.height)); const canvas = document.createElement('canvas'); canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale); canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height); URL.revokeObjectURL(url); const dataUrl = canvas.toDataURL('image/jpeg', 0.82); resolve({ url: dataUrl, base64: dataUrl.split(',')[1], type: 'image/jpeg' }); }; image.onerror = reject; image.src = url; });
