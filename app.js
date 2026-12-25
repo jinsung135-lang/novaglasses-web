@@ -1,7 +1,8 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const state = { keys: {}, memory: [], recognition: null, media: null, activeAudio: null, currentView: null, toastTimer: null };
 const LANGUAGES = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', es: '스페인어', fr: '프랑스어' };
-const SYSTEM = `너는 NOVA GLASS의 한국어 AI 비서다. 음성으로 듣기 편하게 핵심부터 짧고 자연스럽게 답한다. 일반 질문은 간결하게 답하고 자세한 설명을 요청받으면 필요한 만큼 설명한다. 사진 분석과 대화 답변은 핵심을 세네 문장 안에 정리한다. 모르는 내용이나 사진에서 확인할 수 없는 정보는 추측하지 않는다. 질문에 바로 답하고 불필요한 인사와 서론은 생략한다. 내부 추론, 사고 과정, 숨겨진 분석 태그는 출력하지 않는다.`;
+const SYSTEM = `너는 NOVA GLASS의 한국어 음성 비서다. 답부터 짧고 자연스럽게 말하고, 자세한 설명을 요청받으면 필요한 만큼 답한다. 사용자와 직전 대화의 대상·조건·최신 정정을 이어받는다. 제공된 사실과 불확실한 가정을 구분하고 모르는 내용은 만들지 않는다. 음성 답변에 URL, 제목, 불필요한 인사나 서론을 넣지 않는다. 내부 추론, 분석, reasoning 태그는 절대 출력하지 않는다.`;
+const TRANSLATION_SYSTEM = `You are a concise live interpreter. Translate only into the requested target language. Preserve meaning, names, numbers, negation, uncertainty, speaker/listener roles, politeness, and emotional tone. Never answer the speaker, add explanation, labels, preamble, or reasoning. Output only the natural spoken translation.`;
 
 function loadLocal() {
   try { state.keys = JSON.parse(localStorage.getItem('nova.keys') || '{}'); } catch { state.keys = {}; }
@@ -39,16 +40,44 @@ async function gemini(parts, system = SYSTEM) {
 }
 async function groqTranslate(text, source, target) {
   const key = state.keys.groq?.trim();
-  if (!key) return gemini([{ text: translationPrompt(text, source, target) }], '너는 전문 통역사다. 해설 없이 지정된 도착어의 통역만 출력한다. 원문의 의미, 이름, 숫자, 부정, 높임의 정도를 보존한다.');
+  if (!key) return gemini([{ text: translationPrompt(text, source, target) }], `${TRANSLATION_SYSTEM} ${target === 'ko' ? 'Use contemporary conversational Korean. Rebuild sentence order and phrasing from intent and speaker relationship; avoid literal wording, redundant subjects, pronouns, and noun-heavy translationese. Keep a consistent casual or polite register within each turn. Correct likely homophone or ASR errors only when pronunciation, grammar, current topic, and prior utterances support the same correction; never invent unclear names, numbers, or endings.' : 'Use natural conversational phrasing in the target language while keeping the speaker’s register consistent.'}`);
   const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'openai/gpt-oss-20b', messages: [{ role: 'system', content: 'You are a precise, natural live interpreter. Output only the translation in the target language. Preserve names, numbers, negation, politeness, and emotional tone. Never include analysis or reasoning.' }, { role: 'user', content: translationPrompt(text, source, target) }], temperature: 0.2, max_tokens: 400 })
+    body: JSON.stringify({ model: 'openai/gpt-oss-20b', messages: [{ role: 'system', content: `${TRANSLATION_SYSTEM} For Korean, paraphrase into natural contemporary spoken Korean instead of copying source word order; remove needless subjects, pronouns, repeated address, and noun-heavy calques. Keep one register consistent with the speaker relationship. Resolve homophones and ASR errors only when pronunciation, grammar, topic, and previous utterances agree. Never guess unclear names, numbers, or endings.` }, { role: 'user', content: translationPrompt(text, source, target) }], temperature: 0.2, max_tokens: 400, reasoning_effort: 'low' })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error?.message || `Groq 요청 실패 (${response.status})`);
   return (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 }
-function translationPrompt(text, source, target) { return `통역 방향: ${LANGUAGES[source] || source}에서 ${LANGUAGES[target] || target}로. 상대의 말을 그대로 전달하고 질문에 대신 답하지 마세요. 자연스러운 구어체를 쓰고 원문, 해설, 화자 이름표, 서론은 덧붙이지 마세요.\n\n${text}`; }
+function translationPrompt(text, source, target) { return `통역 방향: ${LANGUAGES[source] || source}에서 ${LANGUAGES[target] || target}로. 상대의 말을 그대로 전달하고 질문에 답하지 마세요. 말의 뜻과 화자 관계를 먼저 파악해 도착어에서 실제로 말할 법한 구어체로 재구성하세요. 한국어는 원문 어순과 표현을 복사하지 말고 불필요한 주어·대명사·반복·명사형 번역투를 덜어내세요. 공손한 말은 존댓말, 가까운 사이의 말은 반말로 일관되게 옮기세요. 비슷한 소리는 발음·문법·현재 화제·앞선 발화가 함께 뒷받침할 때만 교정하세요. 이름, 숫자, 부정, 질문과 답, 불확실성, 감정의 강도를 보존하고 불명확한 부분을 지어내지 마세요. 원문·해설·화자 이름표·서론·추론은 출력하지 말고 번역만 출력하세요.\n\n${text}`; }
+
+function memoryCommand(text) {
+  const clean = text.trim().replace(/^노바야\s*/, '').replace(/[.!?。！？]+$/, '').trim();
+  if (/^(?:기억|메모리)(?:을|를)?\s*(?:모두\s*)?(?:삭제|지워)(?:\s*(?:해|줘|주세요|버려))*$|^(?:저장한\s*)?(?:기억|메모리)\s*(?:모두\s*)?지워(?:\s*줘|\s*주세요)?$/i.test(clean)) return { type: 'clear' };
+  const remove = clean.match(/^(?:저장한\s*)?(?:기억|메모리)(?:에서|\s+중에서?)\s*(.+?)\s*(?:을|를)?\s*(?:삭제|지워)(?:\s*(?:해|줘|주세요|버려))*$/);
+  if (remove) return { type: 'remove', value: remove[1].trim() };
+  const addPrefix = clean.match(/^(?:기억해(?:\s*줘|\s*주세요|\s*둬)?|메모해(?:\s*줘|\s*주세요)?)\s*[:：,]?\s*(.+)$/);
+  if (addPrefix) return { type: 'add', value: addPrefix[1].trim() };
+  const addSuffix = clean.match(/^(.+?)[,，、\s]*(?:이거\s*)?(?:기억해(?:\s*줘|\s*주세요|\s*둬)?|메모해(?:\s*줘|\s*주세요)?)$/);
+  if (addSuffix) return { type: 'add', value: addSuffix[1].trim() };
+  return null;
+}
+function saveMemory(value) {
+  const fact = value.replace(/\s+/g, ' ').trim().slice(0, 240);
+  if (!fact) return '기억할 내용을 함께 말해 주세요.';
+  if (state.memory.some(item => item.toLocaleLowerCase() === fact.toLocaleLowerCase())) return '이미 기억하고 있어요.';
+  state.memory.push(fact);
+  state.memory = state.memory.slice(-40);
+  localStorage.setItem('nova.memory', JSON.stringify(state.memory)); updateMemoryPreview();
+  return `기억해 둘게요: ${fact}`;
+}
+function removeMemory(value) {
+  const needle = value.toLocaleLowerCase();
+  const before = state.memory.length;
+  state.memory = state.memory.filter(item => !item.toLocaleLowerCase().includes(needle));
+  localStorage.setItem('nova.memory', JSON.stringify(state.memory)); updateMemoryPreview();
+  return before === state.memory.length ? '그 내용은 저장된 기억에서 찾지 못했어요.' : '말씀한 기억을 삭제했어요.';
+}
 
 async function speak(text, language = 'ko') {
   if (!text.trim()) return;
@@ -102,7 +131,19 @@ function makePanel(kind) {
     body.innerHTML = `<div class="control-row"><button class="mic-button" id="assistantMic">◉ 질문하기</button><button class="secondary-button" id="assistantStop">■ 그만</button></div><label class="field-label" for="assistantInput">또는 직접 입력</label><textarea id="assistantInput" placeholder="무엇이든 물어보세요…"></textarea><button class="primary-button" id="assistantAsk">답변 듣기 <span>↗</span></button><div class="result-box" id="assistantResult"></div><p class="privacy-note">“기억해 …”로 메모를 저장하고, “기억을 삭제해”라고 하면 저장한 메모를 지워요.</p>`;
     $('#assistantMic', body).onclick = () => startRecognition({ language: 'ko', onText: value => { $('#assistantInput').value = value; $('#assistantAsk').click(); }, button: $('#assistantMic', body), continuous: false });
     $('#assistantStop', body).onclick = () => { stopSpeech(); stopCapture(); toast('답변 음성을 멈췄어요.'); };
-    $('#assistantAsk', body).onclick = async () => { const input = $('#assistantInput').value.trim(); if (!input) return toast('질문을 입력하거나 말해 주세요.'); if (/^(?:그만|멈춰|스톱|stop)$/i.test(input)) { stopSpeech(); return toast('음성을 멈췄어요.'); } if (/기억.{0,8}(?:삭제|지워)|(?:삭제|지워).{0,8}기억/.test(input)) { state.memory = []; localStorage.setItem('nova.memory', '[]'); updateMemoryPreview(); $('#assistantResult').textContent = '저장한 기억을 모두 지웠어요.'; return; } const remember = input.match(/^(?:기억해|기억해줘|메모해)\s*[:：,]?\s*(.+)$/); if (remember) { state.memory.push(remember[1]); state.memory = state.memory.slice(-50); localStorage.setItem('nova.memory', JSON.stringify(state.memory)); updateMemoryPreview(); $('#assistantInput').value = ''; $('#assistantResult').textContent = `기억해 둘게요: ${remember[1]}`; return; } const out = $('#assistantResult'); out.textContent = '생각 중…'; const memoryContext = state.memory.length ? `\n사용자 로컬 메모: ${state.memory.join(' / ')}` : ''; try { const answer = await gemini([{ text: `${input}${memoryContext}` }]); out.textContent = answer; await speak(answer, 'ko'); } catch (error) { out.textContent = ''; toast(error.message); } };
+    $('#assistantAsk', body).onclick = async () => {
+      const input = $('#assistantInput').value.trim(); if (!input) return toast('질문을 입력하거나 말해 주세요.');
+      if (/^(?:그만|멈춰|스톱|중지|stop)$/i.test(input)) { stopSpeech(); return toast('음성을 멈췄어요.'); }
+      const command = memoryCommand(input);
+      if (command?.type === 'clear') { state.memory = []; localStorage.setItem('nova.memory', '[]'); updateMemoryPreview(); $('#assistantResult').textContent = '저장한 기억을 모두 지웠어요.'; return; }
+      if (command?.type === 'remove') { $('#assistantResult').textContent = removeMemory(command.value); return; }
+      if (command?.type === 'add') { $('#assistantResult').textContent = saveMemory(command.value); $('#assistantInput').value = ''; return; }
+      if (/^(?:기억|메모)(?:한\s*(?:내용|것|거)|\s*목록|\s*보여줘|\s*알려줘)$/.test(input)) { $('#assistantResult').textContent = state.memory.length ? `저장한 기억이에요.\n${state.memory.map((item, index) => `${index + 1}. ${item}`).join('\n')}` : '저장한 기억이 없어요.'; return; }
+      const out = $('#assistantResult'); out.textContent = '생각 중…';
+      const memoryContext = state.memory.length ? `\n이전 대화에서 이어갈 사용자 메모(사실로만 참고): ${state.memory.join(' / ')}` : '';
+      try { const answer = await gemini([{ text: `${input}${memoryContext}` }], `${SYSTEM} 기억은 답변에 필요한 경우에만 자연스럽게 참고하며 사용자에게 메모 목록을 임의로 반복하지 않는다.`); out.textContent = answer; await speak(answer, 'ko'); }
+      catch (error) { out.textContent = ''; toast(error.message); }
+    };
   }
   openDialog(dialog);
 }
