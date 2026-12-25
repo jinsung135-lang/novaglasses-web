@@ -211,6 +211,7 @@ function makePanel(kind) {
       state.captionAcceptedNormalized = '';
       $('#captionResult', body).textContent = '';
       startRecognition({ language: $('#captionLanguage').value, continuous: true, onText: async value => {
+          if (isWhisperCaptionNoise(value)) return;
           const source = takeUnpublishedCaptionTail(value);
           if (!source) return;
           const out = $('#captionResult', body);
@@ -218,7 +219,7 @@ function makePanel(kind) {
             const translated = await groqTranslate(source, $('#captionLanguage').value, 'ko');
             if (translated) out.textContent += `${out.textContent ? '\n\n' : ''}“${source}”\n${translated}`;
           } catch (error) { toast(error.message); }
-        }, button: $('#captionStart', body), status: $('#captionStatus', body) });
+        }, button: $('#captionStart', body), status: $('#captionStatus', body), activeStatus: '실시간 자막을 듣고 있어요... (자동 연속 번역 중)', autoChunkMs: 3500 });
     };
     $('#captionStop', body).onclick = () => { if (state.recorder && state.captureButton === $('#captionStart', body)) finishRecordedCapture(true, false); else stopCapture(); state.captionAcceptedNormalized = ''; setCaptureUi(false, { button: $('#captionStart', body), status: $('#captionStatus', body) }); };
   } else {
@@ -251,7 +252,7 @@ function setCaptureUi(active, config = state.captureConfig) {
     config.button.textContent = active ? '● 듣고 있어요...' : config.button.dataset.idleCaptureLabel;
     config.button.title = active ? '말씀 후 그만/전송을 누르세요' : '';
   }
-  if (config?.status) config.status.textContent = active ? '● 듣고 있어요... (말씀 후 그만/전송을 누르세요)' : '대기 중';
+  if (config?.status) config.status.textContent = active ? (config.activeStatus || '● 듣고 있어요... (말씀 후 그만/전송을 누르세요)') : '대기 중';
 }
 function startRecognition(config = {}) {
   initAudio();
@@ -262,6 +263,7 @@ function startRecognition(config = {}) {
   }
   const sameButtonActive = state.captureButton === config.button && (state.recognition || state.recorder || state.captureConfig);
   if (sameButtonActive) {
+    if (config.autoChunkMs) return;
     if (state.recorder) finishRecordedCapture(true, false);
     else { stopCapture(); setCaptureUi(false, config); }
     return;
@@ -283,7 +285,8 @@ async function startGroqRecording(config, generation) {
   const mimeType = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported?.(type));
   const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
   const chunks = []; state.media = stream; state.recorder = recorder;
-  recorder.__novaProcessOnStop = true; recorder.__novaRestartAfterStop = false;
+  recorder.__novaProcessOnStop = true; recorder.__novaRestartAfterStop = false; recorder.__novaSpeechDetected = false; recorder.__novaAudioMeter = false;
+  setCaptureUi(true, config);
   recorder.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
   recorder.onstop = async () => {
     clearInterval(state.captureTimer); state.captureTimer = null;
@@ -294,14 +297,17 @@ async function startGroqRecording(config, generation) {
     const stillCurrent = generation === state.captureGeneration;
     try {
       const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/mp4' });
-      if (recorder.__novaProcessOnStop && stillCurrent && blob.size > 0) {
+      const silentAutoChunk = config.autoChunkMs && recorder.__novaAudioMeter && !recorder.__novaSpeechDetected;
+      if (recorder.__novaProcessOnStop && stillCurrent && blob.size > 0 && !silentAutoChunk) {
         if (config.button) config.button.textContent = '변환 중...';
-        if (config.status) config.status.textContent = '음성을 텍스트로 바꾸고 있어요...';
+        if (config.status) config.status.textContent = config.autoChunkMs ? '자막을 번역하고 있어요...' : '음성을 텍스트로 바꾸고 있어요...';
         const text = await transcribeWithGroq(blob, config.language);
-        if (text && generation === state.captureGeneration) config.onText?.(text);
-        else if (stillCurrent) toast('음성에서 인식된 문장이 없어요. 다시 말씀해 주세요.');
+        if (text && generation === state.captureGeneration) {
+          const delivery = config.onText?.(text);
+          if (config.autoChunkMs && delivery && typeof delivery.then === 'function') await delivery;
+        } else if (stillCurrent && !config.autoChunkMs) toast('음성에서 인식된 문장이 없어요. 다시 말씀해 주세요.');
       } else if (recorder.__novaProcessOnStop && stillCurrent) {
-        toast('녹음된 음성이 없어요. 마이크 권한과 입력 장치를 확인해 주세요.');
+        if (!config.autoChunkMs && !silentAutoChunk) toast('녹음된 음성이 없어요. 마이크 권한과 입력 장치를 확인해 주세요.');
       }
     } catch (error) { if (stillCurrent) toast(error.message); }
     if (recorder.__novaRestartAfterStop && generation === state.captureGeneration) {
@@ -316,8 +322,10 @@ async function startGroqRecording(config, generation) {
   try {
     if (AudioContextClass) {
       const context = new AudioContextClass(); state.captureAudioContext = context; await context.resume().catch(() => {});
-      analyser = context.createAnalyser(); analyser.fftSize = 512; sampleBuffer = new Float32Array(analyser.fftSize);
-      context.createMediaStreamSource(stream).connect(analyser);
+      if (context.state === 'running') {
+        analyser = context.createAnalyser(); analyser.fftSize = 512; sampleBuffer = new Float32Array(analyser.fftSize);
+        context.createMediaStreamSource(stream).connect(analyser); recorder.__novaAudioMeter = true;
+      }
     }
   } catch { analyser = null; }
   state.captureTimer = setInterval(() => {
@@ -325,9 +333,11 @@ async function startGroqRecording(config, generation) {
     if (analyser) {
       analyser.getFloatTimeDomainData(sampleBuffer);
       const rms = Math.sqrt(sampleBuffer.reduce((sum, sample) => sum + sample * sample, 0) / sampleBuffer.length);
-      if (rms > 0.025) { speechDetected = true; lastVoiceAt = now; }
+      if (rms > 0.025) { speechDetected = true; lastVoiceAt = now; recorder.__novaSpeechDetected = true; }
     }
-    if (config.continuous && speechDetected && elapsed > 1100 && now - lastVoiceAt > 1450) {
+    if (config.autoChunkMs && elapsed >= config.autoChunkMs) {
+      finishRecordedCapture(true, true);
+    } else if (!config.autoChunkMs && config.continuous && speechDetected && elapsed > 1100 && now - lastVoiceAt > 1450) {
       finishRecordedCapture(true, true);
     } else if (elapsed > 60000) {
       toast('녹음이 60초에 도달해 변환을 시작해요.');
@@ -341,6 +351,11 @@ function finishRecordedCapture(process = true, restart = false) {
   recorder.__novaProcessOnStop = process;
   recorder.__novaRestartAfterStop = restart;
   if (recorder.state !== 'inactive') recorder.stop();
+}
+function isWhisperCaptionNoise(text) {
+  const compact = text.toLocaleLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '');
+  if (compact.length <= 1) return true;
+  return new Set(['thankyou', 'thanksforwatching', 'pleasesubscribe', 'subscribe', 'mbc뉴스', '시청해주셔서감사합니다', '구독과좋아요']).has(compact);
 }
 async function transcribeWithGroq(blob, language) {
   const key = state.keys.groq?.trim();
