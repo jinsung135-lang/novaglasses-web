@@ -1,6 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const state = { keys: {}, memory: [], recognition: null, media: null, recorder: null, captureConfig: null, captureButton: null, captureStatus: null, captureTimer: null, recognitionTimer: null, captureGeneration: 0, captureAudioContext: null, activeAudio: null, currentView: null, toastTimer: null, translationTurns: [], captionAcceptedNormalized: '' };
 const LANGUAGES = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', es: '스페인어', fr: '프랑스어' };
+const GROQ_CHAT_MODELS = ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'qwen/qwen3-32b', 'llama-3.1-8b-instant'];
 const SYSTEM = `너는 NOVA GLASS의 한국어 음성 비서다. 답부터 짧고 자연스럽게 말하고, 자세한 설명을 요청받으면 필요한 만큼 답한다. 사용자와 직전 대화의 대상·조건·최신 정정을 이어받는다. 제공된 사실과 불확실한 가정을 구분하고 모르는 내용은 만들지 않는다. 음성 답변에 URL, 제목, 불필요한 인사나 서론을 넣지 않는다. 내부 추론, 분석, reasoning 태그는 절대 출력하지 않는다.`;
 const TRANSLATION_SYSTEM = `You are a concise live interpreter. Translate only into the requested target language. Preserve meaning, names, numbers, negation, uncertainty, speaker/listener roles, politeness, and emotional tone. Never answer the speaker, add explanation, labels, preamble, or reasoning. Output only the natural spoken translation.`;
 
@@ -33,16 +34,46 @@ function stopCapture() {
   state.captureConfig = null; state.captureButton = null; state.captureStatus = null;
 }
 
-async function gemini(parts, system = SYSTEM, maxOutputTokens = 900) {
+async function gemini(parts, system = SYSTEM, maxOutputTokens = 900, model = 'gemini-2.5-flash') {
   const key = state.keys.gemini?.trim();
   if (!key) throw new Error('설정에서 Gemini API Key를 먼저 입력해 주세요.');
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
+  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.25, maxOutputTokens } })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error?.message || `Gemini 요청 실패 (${response.status})`);
   return (data.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*(?:analysis|reasoning|thought)\s*:\s*/gim, '').trim() || '응답을 만들지 못했어요.';
+}
+async function groqChat(messages, maxTokens = 256) {
+  const key = state.keys.groq?.trim();
+  if (!key) throw new Error('설정에서 Groq API Key를 입력해 주세요.');
+  let lastError = null;
+  for (const model of GROQ_CHAT_MODELS) {
+    const request = { model, messages, temperature: 0.2, max_tokens: maxTokens };
+    if (model.startsWith('openai/gpt-oss-')) request.reasoning_effort = 'low';
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(request)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) { lastError = new Error(data.error?.message || `Groq ${model} 요청 실패 (${response.status})`); continue; }
+      const text = (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*(?:analysis|reasoning|thought)\s*:\s*/gim, '').trim();
+      if (text) return text;
+      lastError = new Error(`Groq ${model} 응답이 비어 있어요.`);
+    } catch (error) { lastError = error; }
+  }
+  throw lastError || new Error('Groq 모델을 사용할 수 없어요.');
+}
+async function chatWithFallback(prompt, system, maxTokens = 700) {
+  if (state.keys.groq?.trim()) {
+    try { return await groqChat([{ role: 'system', content: system }, { role: 'user', content: prompt }], maxTokens); }
+    catch (groqError) {
+      if (!state.keys.gemini?.trim()) throw groqError;
+      return gemini([{ text: prompt }], system, maxTokens, 'gemini-3.5-flash-lite');
+    }
+  }
+  return gemini([{ text: prompt }], system, maxTokens);
 }
 async function groqTranslate(text, source, target) {
   const key = state.keys.groq?.trim();
@@ -53,13 +84,12 @@ async function groqTranslate(text, source, target) {
     rememberTranslation(text, translated, source, target);
     return translated;
   }
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST', headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'openai/gpt-oss-20b', messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], temperature: 0.2, max_tokens: 256, reasoning_effort: 'low' })
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error?.message || `Groq 요청 실패 (${response.status})`);
-  const translated = (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*(?:analysis|reasoning|thought)\s*:\s*/gim, '').trim();
+  let translated;
+  try { translated = await groqChat([{ role: 'system', content: system }, { role: 'user', content: prompt }], 256); }
+  catch (groqError) {
+    if (!state.keys.gemini?.trim()) throw groqError;
+    translated = await gemini([{ text: prompt }], system, 256, 'gemini-3.5-flash-lite');
+  }
   rememberTranslation(text, translated, source, target);
   return translated;
 }
@@ -247,7 +277,7 @@ function makePanel(kind) {
       if (/^(?:기억|메모)(?:한\s*(?:내용|것|거)|\s*목록|\s*보여줘|\s*알려줘)$/.test(input)) { $('#assistantResult').textContent = state.memory.length ? `저장한 기억이에요.\n${state.memory.map((item, index) => `${index + 1}. ${item}`).join('\n')}` : '저장한 기억이 없어요.'; return; }
       const out = $('#assistantResult'); out.textContent = '생각 중…';
       const memoryContext = state.memory.length ? `\n이전 대화에서 이어갈 사용자 메모(사실로만 참고): ${state.memory.join(' / ')}` : '';
-      try { const answer = await gemini([{ text: `${input}${memoryContext}` }], `${SYSTEM} 기억은 답변에 필요한 경우에만 자연스럽게 참고하며 사용자에게 메모 목록을 임의로 반복하지 않는다.`); out.textContent = answer; await speak(answer, 'ko'); }
+      try { const answer = await chatWithFallback(`${input}${memoryContext}`, `${SYSTEM} 기억은 답변에 필요한 경우에만 자연스럽게 참고하며 사용자에게 메모 목록을 임의로 반복하지 않는다.`); out.textContent = answer; await speak(answer, 'ko'); }
       catch (error) { out.textContent = ''; toast(error.message); }
     };
   }
@@ -368,7 +398,12 @@ function finishRecordedCapture(process = true, restart = false) {
 }
 function isWhisperCaptionNoise(text) {
   const compact = text.toLocaleLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '');
-  return new Set(['thankyou', 'thanksforwatching', 'pleasesubscribe', 'subscribe', 'mbc뉴스', '시청해주셔서감사합니다', '구독과좋아요']).has(compact);
+  const hallucinationPhrases = [
+    '优优独播剧场', 'YoYo Television Series', '请不吝点赞', '订阅 转发', '明镜与点点',
+    '字幕志愿者', '杨茜茜', '字幕由', 'Amara.org', 'Thank you for watching', 'MBC 뉴스',
+    'Thank you.', 'Thanks for watching', 'Please subscribe', 'Subscribe', '시청해 주셔서 감사합니다', '구독과 좋아요'
+  ].map(phrase => phrase.toLocaleLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, ''));
+  return hallucinationPhrases.some(phrase => phrase && compact.includes(phrase));
 }
 async function transcribeWithGroq(blob, language) {
   const key = state.keys.groq?.trim();
