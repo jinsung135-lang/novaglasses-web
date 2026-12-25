@@ -206,20 +206,29 @@ function makePanel(kind) {
     $('#photoStop', body).onclick = () => { if (state.recorder && state.captureButton === $('#photoMic', body)) finishRecordedCapture(true, false); else stopCapture(); };
   } else if (kind === 'captions') {
     eyebrow.textContent = '03 / LIVE CAPTIONS'; title.textContent = '라이브 자막'; desc.textContent = '마이크로 외국어를 듣고 한국어 번역 자막을 표시해요.';
-    body.innerHTML = `<div class="control-row">${select('captionLanguage', 'en')}<span id="captionStatus" class="result-label"><i class="status-dot"></i> 대기 중</span></div><div class="control-row"><button class="mic-button" id="captionStart">◉ 자막 시작</button><button class="secondary-button" id="captionStop">■ 그만</button></div><div class="result-label">LIVE TRANSLATION</div><div class="result-box" id="captionResult">시작 버튼을 누르면 자막이 여기에 표시돼요.</div><p class="privacy-note">Safari 음성 인식 지원 여부와 네트워크 상태에 따라 자막이 제공됩니다. 마이크 입력은 브라우저 음성 인식 서비스로 전달될 수 있어요.</p>`;
+    body.innerHTML = `<div class="control-row">${select('captionLanguage', 'en')}<span id="captionStatus" class="result-label"><i class="status-dot"></i> 대기 중</span></div><div class="control-row"><button class="mic-button" id="captionStart">◉ 자막 시작</button><button class="secondary-button" id="captionStop">■ 그만</button></div><div class="result-label">LIVE TRANSLATION</div><div class="live-caption-feed" id="captionResult" aria-live="polite"><div class="live-caption-empty">여기에 실시간 한국어 번역 자막이 표시됩니다.</div></div><div class="result-label live-caption-debug" id="captionDebug">대기 중</div><p class="privacy-note">Safari 음성 인식 지원 여부와 네트워크 상태에 따라 자막이 제공됩니다. 마이크 입력은 브라우저 음성 인식 서비스로 전달될 수 있어요.</p>`;
     $('#captionStart', body).onclick = () => {
       state.captionAcceptedNormalized = '';
-      $('#captionResult', body).textContent = '';
+      $('#captionResult', body).innerHTML = '<div class="live-caption-empty">여기에 실시간 한국어 번역 자막이 표시됩니다.</div>';
       startRecognition({ language: $('#captionLanguage').value, continuous: true, onText: async value => {
-          if (isWhisperCaptionNoise(value)) return;
+          const debug = $('#captionDebug', body);
+          if (isWhisperCaptionNoise(value)) { debug.textContent = '짧은 환각/무음 결과 건너뜀'; return; }
           const source = takeUnpublishedCaptionTail(value);
-          if (!source) return;
+          if (!source) { debug.textContent = '중복 구간 건너뜀'; return; }
           const out = $('#captionResult', body);
+          debug.textContent = '번역 중...';
           try {
             const translated = await groqTranslate(source, $('#captionLanguage').value, 'ko');
-            if (translated) out.textContent += `${out.textContent ? '\n\n' : ''}“${source}”\n${translated}`;
-          } catch (error) { toast(error.message); }
-        }, button: $('#captionStart', body), status: $('#captionStatus', body), activeStatus: '실시간 자막을 듣고 있어요... (자동 연속 번역 중)', autoChunkMs: 3500 });
+            if (translated) {
+              out.querySelector('.live-caption-empty')?.remove();
+              const item = document.createElement('article'); item.className = 'live-caption-item';
+              const original = document.createElement('div'); original.className = 'live-caption-source'; original.textContent = source;
+              const korean = document.createElement('div'); korean.className = 'live-caption-translation'; korean.textContent = translated;
+              item.append(original, korean); out.append(item); out.scrollTop = out.scrollHeight;
+              debug.textContent = '자막 표시됨';
+            } else debug.textContent = '번역 결과 없음';
+          } catch (error) { debug.textContent = `번역 오류: ${error.message}`; toast(error.message); }
+        }, button: $('#captionStart', body), status: $('#captionStatus', body), debugStatus: $('#captionDebug', body), activeStatus: '실시간 자막을 듣고 있어요... (자동 연속 번역 중)', autoChunkMs: 3500 });
     };
     $('#captionStop', body).onclick = () => { if (state.recorder && state.captureButton === $('#captionStart', body)) finishRecordedCapture(true, false); else stopCapture(); state.captionAcceptedNormalized = ''; setCaptureUi(false, { button: $('#captionStart', body), status: $('#captionStatus', body) }); };
   } else {
@@ -298,18 +307,25 @@ async function startGroqRecording(config, generation) {
     try {
       const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/mp4' });
       const silentAutoChunk = config.autoChunkMs && recorder.__novaAudioMeter && !recorder.__novaSpeechDetected;
+      if (silentAutoChunk && config.debugStatus) config.debugStatus.textContent = '무음 건너뜀';
       if (recorder.__novaProcessOnStop && stillCurrent && blob.size > 0 && !silentAutoChunk) {
         if (config.button) config.button.textContent = '변환 중...';
         if (config.status) config.status.textContent = config.autoChunkMs ? '자막을 번역하고 있어요...' : '음성을 텍스트로 바꾸고 있어요...';
+        if (config.autoChunkMs && config.debugStatus) config.debugStatus.textContent = '인식 중...';
         const text = await transcribeWithGroq(blob, config.language);
         if (text && generation === state.captureGeneration) {
           const delivery = config.onText?.(text);
           if (config.autoChunkMs && delivery && typeof delivery.then === 'function') await delivery;
-        } else if (stillCurrent && !config.autoChunkMs) toast('음성에서 인식된 문장이 없어요. 다시 말씀해 주세요.');
+        } else if (stillCurrent && config.autoChunkMs && config.debugStatus) config.debugStatus.textContent = '인식 결과 없음';
+        else if (stillCurrent) toast('음성에서 인식된 문장이 없어요. 다시 말씀해 주세요.');
       } else if (recorder.__novaProcessOnStop && stillCurrent) {
-        if (!config.autoChunkMs && !silentAutoChunk) toast('녹음된 음성이 없어요. 마이크 권한과 입력 장치를 확인해 주세요.');
+        if (config.autoChunkMs && !silentAutoChunk && config.debugStatus) config.debugStatus.textContent = '녹음된 데이터 없음';
+        else if (!config.autoChunkMs && !silentAutoChunk) toast('녹음된 음성이 없어요. 마이크 권한과 입력 장치를 확인해 주세요.');
       }
-    } catch (error) { if (stillCurrent) toast(error.message); }
+    } catch (error) {
+      if (stillCurrent) toast(error.message);
+      if (stillCurrent && config.autoChunkMs && config.debugStatus) config.debugStatus.textContent = `Whisper 오류: ${error.message}`;
+    }
     if (recorder.__novaRestartAfterStop && generation === state.captureGeneration) {
       startGroqRecording(config, generation).catch(error => failCapture(error, config));
     } else if (generation === state.captureGeneration) {
